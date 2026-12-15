@@ -2,8 +2,7 @@
 //
 // A sessão vive num cookie httpOnly assinado pelo servidor: o token do provedor
 // viaja dentro dele, mas o JS da página não consegue lê-lo (ao contrário do
-// localStorage, que qualquer XSS lê). A api-key do velvet é credencial da casa
-// e não sai do servidor. Toda chamada autenticada passa por /api/routes/*.
+// localStorage, que qualquer XSS lê). Toda chamada autenticada passa por /api/routes/*.
 
 import { DEFAULT_BRAND, getBrand } from '../../shared/brands'
 
@@ -168,7 +167,9 @@ export const useAuth = () => {
         message = 'E-mail/CPF ou senha incorretos.'
       } else if (status === 429) {
         message = 'Muitas tentativas. Aguarde um momento.'
-      } else if (status === 502 || status >= 500) {
+      } else if (status === 503) {
+        message = 'Login indisponível no momento. Tente novamente em alguns minutos.'
+      } else if (status >= 500) {
         message = 'O serviço de autenticação está indisponível. Aguarde dois minutos e tente novamente.'
       }
       error.value = message

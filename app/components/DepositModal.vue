@@ -86,7 +86,7 @@
                             </div>
 
                             <!-- QR Code -->
-                            <div class="qr-code-wrapper">
+                            <div v-if="depositData?.qr_code" class="qr-code-wrapper">
                                 <img
                                     :src="depositData?.qr_code"
                                     alt="QR Code PIX"
@@ -144,14 +144,17 @@
                         </div>
 
                         <!-- Step 3: Sucesso -->
-                        <div v-if="step === 'success'" class="step-success">
+                        <div v-if="step === 'success' || step === 'processing'" class="step-success">
                             <div class="success-icon">
                                 <Icon name="ph:check-circle-bold" />
                             </div>
                             <h3 class="success-title">
-                                Pagamento em processamento!
+                                {{ step === 'success' ? 'Pagamento confirmado!' : 'Pagamento em processamento!' }}
                             </h3>
-                            <p class="success-description">
+                            <p v-if="step === 'success'" class="success-description">
+                                Seu depósito de <strong>{{ formatAmount(amount) }}</strong> foi confirmado.
+                            </p>
+                            <p v-else class="success-description">
                                 Seu depósito de
                                 <strong>{{ formatAmount(amount) }}</strong> está
                                 sendo processado. O saldo será atualizado em
@@ -183,6 +186,8 @@ const {
     formatAmount,
 } = useDeposit();
 
+onUnmounted(closeModal);
+
 const inputAmount = ref(0);
 const copied = ref(false);
 const quickValues = [10, 20, 50, 100, 200, 500];
@@ -190,10 +195,7 @@ const quickValues = [10, 20, 50, 100, 200, 500];
 const handleDeposit = async () => {
     if (inputAmount.value < 1) return;
 
-    const result = await createDeposit(inputAmount.value);
-    if (!result.success) {
-        console.error(result.message);
-    }
+    await createDeposit(inputAmount.value);
 };
 
 const handleCopy = async () => {
@@ -209,6 +211,10 @@ const handleCopy = async () => {
 const handleConfirm = () => {
     confirmPayment();
 };
+
+watch(step, (next) => {
+    if (next === 'payment') copied.value = false;
+});
 
 // Reset input when modal opens
 watch(isModalOpen, (isOpen) => {
