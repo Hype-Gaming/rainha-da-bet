@@ -1,5 +1,5 @@
 // Composable de Depósito - Rainha da Bet
-// Integração com API Cactus para depósitos PIX
+// Integração com a Velvet para depósitos PIX
 
 // Tipos
 export interface DepositResponse {
@@ -11,12 +11,12 @@ export interface DepositResponse {
   value: number
   amount: number
   amount_cents: number
-  user_id: number
+  user_id: string | number
 }
 
 export interface DepositState {
   isModalOpen: boolean
-  step: 'amount' | 'payment' | 'success'
+  step: 'amount' | 'payment' | 'processing' | 'success'
   amount: number
   depositData: DepositResponse | null
   loading: boolean
@@ -33,11 +33,22 @@ const depositState = reactive<DepositState>({
   error: null
 })
 
+// O modal e os botões das páginas usam instâncias distintas do composable.
+let generation = 0
+let stopPolling: (() => void) | undefined
+
+function resetTracking() {
+  generation++
+  stopPolling?.()
+  depositState.loading = false
+}
+
 export const useDeposit = () => {
   const { isAuthenticated, fetchUserProfile } = useAuth()
 
   // Abrir modal
   const openModal = () => {
+    resetTracking()
     depositState.isModalOpen = true
     depositState.step = 'amount'
     depositState.amount = 0
@@ -47,11 +58,57 @@ export const useDeposit = () => {
 
   // Fechar modal
   const closeModal = () => {
+    resetTracking()
     depositState.isModalOpen = false
     depositState.step = 'amount'
     depositState.amount = 0
     depositState.depositData = null
     depositState.error = null
+  }
+
+  const trackPayment = (id: string) => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const deadline = Date.now() + 600_000
+    let checking = false
+
+    const stop = () => {
+      clearInterval(timer)
+      clearTimeout(limit)
+      controller.abort()
+      stopPolling = undefined
+    }
+
+    const check = async () => {
+      if (checking || signal.aborted || Date.now() >= deadline) return
+      checking = true
+      try {
+        const { status } = await $fetch<{ status: 'pending' | 'completed' | 'failed' }>(
+          `/api/routes/deposit/${encodeURIComponent(id)}/status`,
+          { credentials: 'include', signal, retry: 0 },
+        )
+        if (signal.aborted) return
+        if (status === 'completed') {
+          stop()
+          depositState.step = 'success'
+          await fetchUserProfile()
+        } else if (status === 'failed') {
+          stop()
+          depositState.depositData = null
+          depositState.step = 'amount'
+          depositState.error = 'O PIX expirou ou foi recusado. Gere um novo.'
+        }
+      } catch (err: any) {
+        // Falhas temporárias serão consultadas novamente no próximo intervalo.
+        if (!signal.aborted && (err?.statusCode === 401 || err?.response?.status === 401)) stop()
+      } finally {
+        checking = false
+      }
+    }
+
+    const timer = setInterval(check, 5000)
+    const limit = setTimeout(stop, 600_000)
+    stopPolling = stop
   }
 
   // Criar depósito
@@ -64,30 +121,34 @@ export const useDeposit = () => {
       return { success: false, message: 'Valor mínimo de depósito é R$ 1,00' }
     }
 
+    if (depositState.loading) return { success: false }
+    resetTracking()
+    const request = generation
     depositState.loading = true
     depositState.error = null
 
     try {
-      // Rota nossa: o servidor injeta o token e a api-key do velvet.
       const response = await $fetch<DepositResponse>('/api/routes/deposit', {
         method: 'POST',
         credentials: 'include',
         body: {
-          // O velvet exige decimal com no maximo 2 casas.
+          // A Velvet exige decimal com no máximo 2 casas.
           amount: amount.toFixed(2)
         }
       })
 
+      if (request !== generation) return { success: false }
       if (response.success) {
         depositState.depositData = response
         depositState.amount = amount
         depositState.step = 'payment'
+        trackPayment(response.transaction_id)
         return { success: true }
       } else {
         return { success: false, message: 'Erro ao gerar depósito' }
       }
     } catch (err: any) {
-      console.error('Erro ao criar depósito:', err)
+      if (request !== generation) return { success: false }
       
       let message = 'Erro ao processar depósito. Tente novamente.'
       
@@ -100,7 +161,7 @@ export const useDeposit = () => {
       depositState.error = message
       return { success: false, message }
     } finally {
-      depositState.loading = false
+      if (request === generation) depositState.loading = false
     }
   }
 
@@ -119,7 +180,8 @@ export const useDeposit = () => {
 
   // Confirmar pagamento (atualiza saldo)
   const confirmPayment = async () => {
-    depositState.step = 'success'
+    if (depositState.step !== 'payment') return
+    depositState.step = 'processing'
     // Atualiza o perfil para pegar o novo saldo
     await fetchUserProfile()
   }

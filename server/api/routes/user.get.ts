@@ -1,59 +1,37 @@
-import { requireSession, routesAuthHeaders } from '../../utils/session'
+import { requireSession } from '../../utils/session'
+import type { VelvetProfile } from '../../utils/velvet'
 
-interface VelvetBalance {
-  currency: string
-  available: string
-  locked?: string
-  bonus?: string
-  totalAvailable?: string
-}
+let loggedKeys = false
 
-/**
- * Perfil + saldo. O velvet separa em /auth/me e /balances; o front consome um
- * objeto só, no formato que a routes-eb devolvia (wallet.credit em centavos),
- * para os componentes existentes não precisarem mudar.
- */
 export default defineEventHandler(async (event) => {
   const session = requireSession(event)
-  const currency = (getQuery(event).currency as string) || 'BRL'
-
-  const config = useRuntimeConfig()
-  const routesApi = config.public.routesApiBase as string
-  const headers = routesAuthHeaders(session)
-
-  const [me, balances] = await Promise.all([
-    $fetch<{ user?: Record<string, unknown> }>(`${routesApi}/auth/me`, { headers }),
-    $fetch<{ balances?: VelvetBalance[] }>(`${routesApi}/balances`, { headers }),
+  const currency = 'BRL'
+  const [profile, balance] = await Promise.all([
+    velvetUserFetch<VelvetProfile>(event, session, '/user/profile'),
+    velvetUserFetch<Record<string, unknown>>(event, session, '/bonus/balance'),
   ])
 
-  const wallet = balances.balances?.find((b) => b.currency === currency)
-    ?? balances.balances?.[0]
+  if (!loggedKeys) {
+    loggedKeys = true
+    console.info('[velvet] chaves do saldo ' + JSON.stringify({
+      profile: Object.keys(profile ?? {}), balance: Object.keys(balance ?? {}),
+    }))
+  }
 
-  // O Hydra devolve decimal em string ("10.50"); o front divide por 100.
-  // ponytail: float puro — valores com sub-centavo ("1.005") arredondam pra
-  // baixo, porque 1.005*100 da 100.49999999999999. Erra no maximo 1 centavo e
-  // so na exibicao do saldo. Se precisar de exatidao, parseie a string decimal
-  // em vez de multiplicar.
-  const toCents = (value: string | undefined) =>
-    value === undefined ? 0 : Math.round(Number(value) * 100)
-
-  const user = (me.user || {}) as Record<string, any>
-
+  const wallet = velvetWallet(profile ?? {}, balance ?? {}, currency)
   return {
-    id: user.id ?? session.user.id,
-    email: user.email ?? session.user.email,
-    name: user.name ?? session.user.name,
-    phone: user.phone ?? '',
-    // O velvet não expõe KYC. Enquanto não expuser, o campo vem null e o
-    // cliente não bloqueia nada — quem barra de fato é o start-game.
-    kyc_validated_at: user.kyc_validated_at ?? null,
-    kyc_known: Object.prototype.hasOwnProperty.call(user, 'kyc_validated_at'),
+    id: profile?.id ?? session.user.id,
+    phone: '',
+    kyc_known: false,
+    kyc_validated_at: null,
+    email: profile?.email ?? session.user.email,
+    name: profile?.name ?? session.user.name,
     wallet: {
-      credit: toCents(wallet?.totalAvailable ?? wallet?.available),
-      balance: toCents(wallet?.available),
-      bonus: toCents(wallet?.bonus),
-      locked: toCents(wallet?.locked),
-      currency: wallet?.currency ?? currency,
+      credit: wallet.balance ?? 0,
+      balance: wallet.balance ?? 0,
+      bonus: wallet.bonus ?? 0,
+      locked: wallet.locked ?? 0,
+      currency,
     },
   }
 })

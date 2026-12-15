@@ -6,6 +6,7 @@ const SESSION_MAX_AGE = 60 * 60 * 24 * 7 // 7 dias
 
 export interface UserSession {
   accessToken: string
+  refreshToken?: string
   user: { id: string; email: string; name: string }
   brandSlug: string
   baseDomain: string
@@ -75,18 +76,4 @@ export function requireSession(event: H3Event): UserSession {
     throw createError({ statusCode: 401, statusMessage: 'Não autenticado' })
   }
   return session
-}
-
-/**
- * Headers para o proxy velvet. A `x-api-key` é credencial da CASA, não do
- * usuário: só pode existir no servidor, nunca no browser.
- */
-export function routesAuthHeaders(session: UserSession): Record<string, string> {
-  const apiKey = useRuntimeConfig().velvetApiKey as string
-  if (!apiKey) throw createError({ statusCode: 500, statusMessage: 'VELVET_API_KEY nao configurada' })
-  return {
-    Authorization: `Bearer ${session.accessToken}`,
-    'x-api-key': apiKey,
-    'Content-Type': 'application/json',
-  }
 }
