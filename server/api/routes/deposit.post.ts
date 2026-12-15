@@ -1,43 +1,39 @@
-import { requireSession, routesAuthHeaders } from '../../utils/session'
+import { requireSession } from '../../utils/session'
 
-interface VelvetDeposit {
-  transaction: { id: string; status: string; amount: string; currency: string }
-  paymentPayload?: { type?: string; pix_payment?: string }
-}
+const cpfMessages = new Map([
+  ['document_required', 'Cadastre seu CPF na sua conta Velvet para gerar o PIX.'],
+  ['document_invalid', 'CPF inválido.'],
+  ['document_in_use', 'Este CPF já está cadastrado.'],
+])
 
-/**
- * Cria a cobrança PIX. O velvet devolve só o copia-e-cola em
- * `paymentPayload.pix_payment` — sem imagem de QR.
- */
 export default defineEventHandler(async (event) => {
   const session = requireSession(event)
-  const body = await readBody<{ amount?: string; currency?: string }>(event)
-  const amount = String(body?.amount || '')
-  if (!/^\d+(\.\d{1,2})?$/.test(amount)) {
+  const body = await readBody<{ amount?: string | number }>(event)
+  const amount = typeof body?.amount === 'string' || typeof body?.amount === 'number' ? String(body.amount) : ''
+  if (!/^\d+(\.\d{1,2})?$/.test(amount) || !Number.isSafeInteger(Math.round(Number(amount) * 100)) || Number(amount) <= 0) {
     throw createError({ statusCode: 400, statusMessage: 'amount invalido' })
   }
 
-  const config = useRuntimeConfig()
-  const routesApi = config.public.routesApiBase as string
-
-  const res = await $fetch<VelvetDeposit>(`${routesApi}/payments/deposit`, {
-    method: 'POST',
-    headers: routesAuthHeaders(session),
-    body: { currency: body?.currency || 'BRL', amount, methodCode: 'PIX' },
+  const pix = await velvetUserFetch<{ key: string; tx_id: string }>(event, session, '/balance/deposit', {
+    method: 'POST', body: { value: Number(amount) },
+  }).catch((e) => {
+    const code = e.data?.error
+    const statusMessage = cpfMessages.get(code)
+    if (statusMessage) throw createError({ statusCode: 422, message: statusMessage, data: { code } })
+    if (e.statusCode >= 400 && e.statusCode < 500) throw e
+    throw createError({ statusCode: 502, statusMessage: 'Falha ao gerar PIX' })
   })
 
-  const value = Number(res.transaction.amount)
-
+  if (!pix?.key || !pix.tx_id) throw createError({ statusCode: 502, statusMessage: 'Dados do PIX incompletos' })
+  const value = Number(amount)
   return {
     success: true,
-    transaction_id: res.transaction.id,
+    transaction_id: pix.tx_id,
     user_id: session.user.id,
-    br_code: res.paymentPayload?.pix_payment || '',
-    // O front antigo lia qr_code/payment_link; o velvet não devolve nenhum dos
-    // dois, então vão vazios e a tela cai no copia-e-cola.
+    br_code: pix.key,
+    status: 'pending',
     qr_code: '',
     payment_link: '',
-    status: res.transaction.status,
     value,
     amount: value,
     amount_cents: Math.round(value * 100),

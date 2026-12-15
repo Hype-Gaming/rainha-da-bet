@@ -1,6 +1,6 @@
 # Rainha da Bet
 
-Aplicacao web em Nuxt para a plataforma Rainha da Bet, com experiencia de dashboard, autenticacao, area de jogos, mentoria, gestao de banca e fluxo de deposito integrado a API Cactus.
+Aplicacao web em Nuxt para a plataforma Rainha da Bet, com experiencia de dashboard, autenticacao, area de jogos, mentoria, gestao de banca e fluxo de deposito integrado à Velvet.
 
 ## Tecnologias
 
@@ -64,9 +64,24 @@ public/            Imagens, manifest, service worker e assets publicos
 assets/            Estilos globais
 ```
 
-## API
+## Integração com a Velvet (2026-12-15)
 
-A documentacao de integracao com a API Cactus esta em `api.md`.
+O servidor chama `https://api.velvetspin.live` diretamente, sem chave de API.
+Usa `https://velvetspin.fun` em Origin e a mesma origem com barra final em Referer.
+Para alterar esses padrões, configure respectivamente `NUXT_VELVETSPIN_API_BASE`
+e `NUXT_VELVETSPIN_SITE_ORIGIN` no servidor. As variáveis antigas
+`VELVET_API_KEY` e `NUXT_PUBLIC_ROUTES_API_BASE` ficaram sem uso.
+
+O login usa e-mail e senha. A sessão em cookie assinado HttpOnly guarda os
+tokens para autenticação Bearer e renovação em `/auth/refresh`. Sessões da
+ponte antiga exigem novo login quando recusadas. Perfil e saldo vêm de
+`/user/profile` e `/bonus/balance`. O app recebe centavos e os sinais exigem
+o saldo mínimo do jogo ou a liberação do e-mail confirmado pelo perfil.
+
+O PIX é criado em `POST /balance/deposit` em reais. A consulta
+`GET /balance/deposit/<tx_id>` considera Approved pago, Expired, Refused
+e Removed falhas e os demais estados pendentes. Para abrir o jogo, o
+servidor envia provedor e slug a `POST /game/init` e devolve a URL do iframe.
 
 ## Deploy com PM2
 

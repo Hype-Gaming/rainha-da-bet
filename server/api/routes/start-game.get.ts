@@ -1,27 +1,17 @@
-import { requireSession, routesAuthHeaders } from '../../utils/session'
-
-const safeUpstreamText = (value: unknown): string => {
-  try {
-    return (typeof value === 'string' ? value : JSON.stringify(value)).slice(0, 2000)
-  } catch {
-    return '[resposta não serializável]'
-  }
-}
-
-const hasKycError = (value: unknown): boolean =>
-  /\bkyc\b|verifica(?:ç|c)[aã]o (?:de identidade|necess[aá]ria|obrigat[oó]ria)|identity verification|document(?:o|os)? (?:obrigat[oó]rio|required|verification)/i.test(safeUpstreamText(value))
+import { requireSession } from '../../utils/session'
 
 export default defineEventHandler(async (event) => {
   const session = requireSession(event)
-  const gameSlug = String(getQuery(event).slug || '').trim()
+  const query = getQuery(event)
+  const gameSlug = typeof query.slug === 'string' ? query.slug.trim() : ''
   if (!gameSlug) {
-    throw createError({ statusCode: 400, statusMessage: 'Requisição inválida' })
+    throw createError({ statusCode: 400, statusMessage: 'slug do jogo é obrigatório' })
   }
 
-  // O velvet endereça o jogo por provider/jogo; o catálogo (gameRoutes.ts)
-  // guarda os dois juntos no startGameSlug ("evolution/bac-bo").
+  // O catálogo guarda provedor e jogo
+  // juntos no gameSlug ("pragmatic/sweet-bonanza").
   const slash = gameSlug.indexOf('/')
-  if (slash <= 0 || slash === gameSlug.length - 1) {
+  if (slash <= 0 || slash !== gameSlug.lastIndexOf('/') || slash === gameSlug.length - 1) {
     throw createError({
       statusCode: 400,
       statusMessage: 'gameSlug deve ser "provider/jogo".',
@@ -31,43 +21,36 @@ export default defineEventHandler(async (event) => {
   const provider = gameSlug.slice(0, slash)
   const gameCode = gameSlug.slice(slash + 1)
 
-  const config = useRuntimeConfig()
-  const routesApi = config.public.routesApiBase as string
-
   try {
-    const response = await $fetch<any>(
-      `${routesApi}/games/${encodeURIComponent(provider)}/${encodeURIComponent(gameCode)}/launch`,
-      { method: 'POST', headers: routesAuthHeaders(session) },
-    )
+    const launch = await velvetUserFetch<{ url?: string }>(event, session, '/game/init', {
+      method: 'POST', body: { slug: gameCode, provider: provider.toLowerCase() },
+    })
+    if (!launch?.url) throw createError({ statusCode: 502 })
+    return { success: true, launchUrl: launch.url, game_url: launch.url }
+  } catch (error: any) {
+    const status = error?.statusCode || 502
+    const code = error?.data?.error
+    const isKyc = code === 'kyc_required'
+    console.error('[start-game] recusado ' + JSON.stringify({
+      gameSlug: /^[a-z0-9_-]+\/[a-z0-9_-]+$/i.test(gameSlug) ? gameSlug : '-',
+      status, error: typeof code === 'string' && /^[a-z0-9_-]{1,64}$/i.test(code) ? code : '-',
+      reason: isKyc ? 'KYC_REQUIRED' : 'START_GAME_REJECTED',
+    }))
 
-    // O velvet devolve launchUrl; o front antigo espera game_url.
-    const gameUrl = response?.launchUrl || response?.game_url || ''
-    if (!gameUrl) {
+    if (isKyc) {
       throw createError({
-        statusCode: 502,
-        statusMessage: 'Jogo recusado',
-        data: { code: 'START_GAME_REJECTED' },
+        statusCode: 403,
+        statusMessage: 'Verificacao KYC necessaria para acessar este jogo.',
+        data: { code: 'KYC_REQUIRED' },
       })
     }
 
-    return { success: true, game_url: gameUrl, game: response?.game, supplier: response?.supplier }
-  } catch (error: any) {
-    if (error?.data?.code) throw error
-
-    const status = Number(error?.statusCode || error?.status || error?.response?.status || 502)
-    if (status === 401) {
-      throw createError({ statusCode: 401, statusMessage: 'Sessão expirada', data: { code: 'SESSION_EXPIRED' } })
-    }
-
-    const upstream = error?.data || error?.response?._data || error?.message
-    const code = hasKycError(upstream) ? 'KYC_REQUIRED' : 'START_GAME_REJECTED'
-    console.warn('[start-game] recusado', JSON.stringify({
-      email: session.user.email, gameSlug, status, reason: code, upstream: safeUpstreamText(upstream),
-    }))
     throw createError({
-      statusCode: code === 'KYC_REQUIRED' ? 403 : (status >= 400 && status < 500 ? status : 502),
-      statusMessage: code === 'KYC_REQUIRED' ? 'Verificação necessária' : 'Jogo recusado',
-      data: { code },
+      statusCode: status >= 400 && status < 500 ? status : 502,
+      statusMessage: status === 401
+        ? 'Sessao expirada. Faca login novamente.'
+        : 'A plataforma recusou a abertura deste jogo.',
+      data: { code: status === 401 ? 'SESSION_EXPIRED' : 'START_GAME_REJECTED' },
     })
   }
 })
