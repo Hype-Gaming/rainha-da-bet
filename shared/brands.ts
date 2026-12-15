@@ -1,11 +1,10 @@
-// Fonte única das marcas suportadas no login (Cactus).
+// Fonte única das marcas suportadas no login da Velvet.
 // Usado tanto no client (composables) quanto no server (validação admin).
 
 export interface BrandConfig {
   slug: string
   name: string
   baseDomain: string
-  apiBaseUrl: string
   userCollection: string
   // Link de cadastro/afiliado da casa (usado no KYC e em "Criar conta")
   affiliateUrl: string
@@ -14,9 +13,8 @@ export interface BrandConfig {
 export const BRANDS: BrandConfig[] = [
   {
     slug: 'esportiva',
-    name: 'Esportiva',
+    name: 'Velvet',
     baseDomain: 'bet.br',
-    apiBaseUrl: 'https://routes-eb.grupoautoma.com',
     userCollection: 'users_eb',
     affiliateUrl: 'https://go.velvetspin.io/c/zd1ikf'
   }
